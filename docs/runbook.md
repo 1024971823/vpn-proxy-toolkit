@@ -34,3 +34,11 @@ Use `GEOIP,CN,DIRECT,no-resolve` rather than plain `GEOIP,CN,DIRECT`. Without `n
 ## Secret hygiene
 
 Generated secrets stay in local private directories. Never commit rendered configs or client configs.
+
+## Optional Waybar usage monitor
+
+Copy `scripts/vpn_usage_monitor.py` and `scripts/vpn_usage_window.py` to the target machine. Set `VPN_SERVER_SSH=user@vps-ip` or adapt the server variable. Add `templates/waybar/config-snippet.jsonc` to Waybar. Record current Google Cloud credit manually with:
+
+```bash
+./vpn_usage_monitor.py --set-credit <actual-usd-balance>
+```

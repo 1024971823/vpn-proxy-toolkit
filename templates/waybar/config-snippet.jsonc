@@ -1,0 +1,6 @@
+"custom/vpnusage": {
+  "exec": "$HOME/wireguard-vpn/vpn_usage_monitor.py",
+  "interval": 30,
+  "return-type": "json",
+  "on-click": "$HOME/wireguard-vpn/vpn_usage_window.py"
+}
