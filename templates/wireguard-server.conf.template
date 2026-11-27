@@ -1,0 +1,8 @@
+[Interface]
+Address = 10.66.66.1/24
+ListenPort = ${WG_PORT}
+PrivateKey = ${WG_SERVER_PRIVATE_KEY}
+PostUp = sysctl -w net.ipv4.ip_forward=1; iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o ${SERVER_INTERFACE} -j MASQUERADE
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o ${SERVER_INTERFACE} -j MASQUERADE
+
+# Add one [Peer] section per client/device.

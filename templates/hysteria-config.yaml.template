@@ -1,0 +1,15 @@
+listen: 0.0.0.0:${HY2_PORT}
+
+tls:
+  cert: /etc/hysteria/server.crt
+  key: /etc/hysteria/server.key
+
+auth:
+  type: password
+  password: ${HY2_PASSWORD}
+
+masquerade:
+  type: proxy
+  proxy:
+    url: https://www.bing.com/
+    rewriteHost: true
