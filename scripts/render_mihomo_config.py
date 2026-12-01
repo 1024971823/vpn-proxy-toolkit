@@ -114,7 +114,7 @@ def main():
         "  geosite: \"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat\"",
         "  mmdb: \"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb\"",
         "tun:",
-        "  enable: true",
+        "  enable: false",
         "  stack: mixed",
         "  device: Mihomo",
         "  auto-route: true",
