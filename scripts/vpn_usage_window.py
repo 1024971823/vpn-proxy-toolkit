@@ -2,7 +2,9 @@
 """Small GTK popup showing WireGuard VPN quota and estimated credit state."""
 
 import math
+import re
 import subprocess
+import time
 import sys
 import threading
 from pathlib import Path
@@ -50,14 +52,41 @@ def fmt_gib(value):
     return f"{value:.3f}"
 
 
+def fmt_rate(bytes_per_sec):
+    if bytes_per_sec is None:
+        return "采样中…"
+    mbps = bytes_per_sec * 8 / 1_000_000
+    if mbps >= 100:
+        return f"{mbps:.0f} Mbps"
+    if mbps >= 10:
+        return f"{mbps:.1f} Mbps"
+    return f"{mbps:.2f} Mbps"
+
+
+def ping_vps():
+    host = mon.SERVER.split("@")[-1]
+    cmd = ["ping", "-4", "-c", "4", "-i", "0.2", "-W", "1", host]
+    proc = subprocess.run(cmd, text=True, capture_output=True, timeout=4)
+    out = (proc.stdout or "") + "\n" + (proc.stderr or "")
+    loss_match = re.search(r"(\d+(?:\.\d+)?)% packet loss", out)
+    rtt_match = re.search(r"=\s*[\d.]+/([\d.]+)/[\d.]+/[\d.]+\s*ms", out)
+    return {
+        "loss": float(loss_match.group(1)) if loss_match else None,
+        "rtt": float(rtt_match.group(1)) if rtt_match else None,
+    }
+
+
 class VpnUsageWindow(Gtk.Window):
     def __init__(self, app):
         super().__init__(application=app, title="VPN 流量")
-        self.set_default_size(400, 560)
+        self.set_default_size(400, 640)
         self.set_resizable(False)
         self.set_name("vpn-usage-window")
         self.set_border_width(18)
         self.refresh_error = None
+        self.live = {"down": None, "up": None, "rtt": None, "loss": None, "error": None, "updated": None}
+        self.live_prev = None
+        self.live_thread = None
         self.state, self.cfg, self.metrics = load_data()
 
         outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
@@ -82,7 +111,7 @@ class VpnUsageWindow(Gtk.Window):
         grid.set_hexpand(True)
         outer.pack_start(grid, False, False, 0)
         for row, key in enumerate([
-            "remaining", "reset", "credit", "extra", "ip", "updated"
+            "down", "up", "rtt", "loss", "remaining", "reset", "credit", "extra", "ip", "updated"
         ]):
             name = Gtk.Label()
             name.set_xalign(0)
@@ -116,6 +145,8 @@ class VpnUsageWindow(Gtk.Window):
 
         self.update_content()
         GLib.timeout_add(1000, self.periodic_update)
+        GLib.timeout_add(4000, self.schedule_live_refresh)
+        GLib.idle_add(self.schedule_live_refresh)
 
     def periodic_update(self):
         try:
@@ -131,19 +162,26 @@ class VpnUsageWindow(Gtk.Window):
         percent = m["percent"]
         updated_at = mon.parse_time(self.state.get("updated_at"))
         updated_text = updated_at.astimezone().strftime("%H:%M:%S") if updated_at else "未知"
+        live_updated = self.live.get("updated")
         rows = {
+            "down": ("实时下行", fmt_rate(self.live.get("down"))),
+            "up": ("实时上行", fmt_rate(self.live.get("up"))),
+            "rtt": ("RTT", "未知" if self.live.get("rtt") is None else f"{self.live['rtt']:.0f} ms"),
+            "loss": ("丢包率", "未知" if self.live.get("loss") is None else f"{self.live['loss']:.1f}%"),
             "remaining": ("免费额剩余", f"{fmt_gib(remaining)} GiB"),
             "reset": ("下次重置", m["reset_local"].strftime("%Y-%m-%d %H:%M %Z")),
             "credit": ("剩余赠金", "未录入" if m["remaining_credit"] is None else f"${m['remaining_credit']:.2f}"),
             "extra": ("超量费用", f"+${m['extra_cost']:.2f}"),
             "ip": ("静态 IP", f"约 ${m['projected_ip_cost']:.2f}/月"),
-            "updated": ("更新时间", updated_text),
+            "updated": ("更新时间", f"配额 {updated_text}" + (f" / 实时 {live_updated}" if live_updated else "")),
         }
         for key, (name_text, value_text) in rows.items():
             self.rows[key][0].set_text(name_text)
             self.rows[key][1].set_text(value_text)
 
-        if self.refresh_error:
+        if self.live.get("error"):
+            note = f"实时采样失败，显示上次数据：{self.live['error']}"
+        elif self.refresh_error:
             note = f"刷新失败，显示缓存数据：{self.refresh_error}"
         elif m["remaining_credit"] is None:
             note = "赠金余额未录入：在终端运行 vpn_usage_monitor.py --set-credit <美元>。"
@@ -195,6 +233,53 @@ class VpnUsageWindow(Gtk.Window):
         self.draw_centered_text(cr, cx, cy - 18, f"{used} GiB", 23, FG, bold=True)
         self.draw_centered_text(cr, cx, cy + 18, f"已用 {percent:.1f}%", 12, color, bold=True)
         self.draw_centered_text(cr, cx, cy + 43, f"剩余 {remaining_percent:.1f}%", 10, DIM)
+        return False
+
+
+    def schedule_live_refresh(self):
+        if self.live_thread and self.live_thread.is_alive():
+            return True
+        self.live_thread = threading.Thread(target=self.live_worker, daemon=True)
+        self.live_thread.start()
+        return True
+
+    def live_worker(self):
+        result = {"down": None, "up": None, "rtt": None, "loss": None, "error": None}
+        try:
+            sample = mon.fetch_server_sample()
+            now = time.time()
+            previous = self.live_prev
+            if previous and previous.get("boot_id") == sample.get("boot_id"):
+                dt = now - float(previous.get("time") or 0)
+                if dt > 0.5:
+                    vpn_tx = int(sample.get("hy2_rx") or 0) + int(sample.get("wg_tx") or 0)
+                    vpn_rx = int(sample.get("hy2_tx") or 0) + int(sample.get("wg_rx") or 0)
+                    old_tx = int(previous.get("vpn_tx") or 0)
+                    old_rx = int(previous.get("vpn_rx") or 0)
+                    result["down"] = max(0, vpn_tx - old_tx) / dt
+                    result["up"] = max(0, vpn_rx - old_rx) / dt
+            self.live_prev = {
+                "time": now,
+                "boot_id": sample.get("boot_id"),
+                "vpn_rx": int(sample.get("hy2_tx") or 0) + int(sample.get("wg_rx") or 0),
+                "vpn_tx": int(sample.get("hy2_rx") or 0) + int(sample.get("wg_tx") or 0),
+            }
+        except Exception as exc:
+            result["error"] = str(exc)[:140]
+        try:
+            result.update(ping_vps())
+        except Exception:
+            pass
+        GLib.idle_add(self.live_done, result)
+
+    def live_done(self, result):
+        now = time.strftime("%H:%M:%S")
+        if result.get("error"):
+            result["down"] = self.live.get("down")
+            result["up"] = self.live.get("up")
+        result["updated"] = now
+        self.live = result
+        self.update_content()
         return False
 
     def refresh_clicked(self, _button):

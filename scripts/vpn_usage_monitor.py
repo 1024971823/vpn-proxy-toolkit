@@ -110,13 +110,29 @@ up=$(awk '{print int($1)}' /proc/uptime 2>/dev/null)
 now=$(date +%s)
 iface=$(ip -o -4 route show to default 2>/dev/null | awk '{print $5; exit}')
 tx=0
+rx=0
 if [ -n "$iface" ] && [ -r "/sys/class/net/$iface/statistics/tx_bytes" ]; then
   tx=$(cat "/sys/class/net/$iface/statistics/tx_bytes" 2>/dev/null || echo 0)
+  rx=$(cat "/sys/class/net/$iface/statistics/rx_bytes" 2>/dev/null || echo 0)
 fi
 wg=$(sudo -n wg show wg0 transfer 2>/dev/null | awk '{rx+=$2; tx+=$3} END {printf "%d %d", rx+0, tx+0}')
 set -- $wg
-printf 'BOOT_ID=%s\nBOOT_EPOCH=%s\nIFACE=%s\nNIC_TX=%s\nWG_RX=%s\nWG_TX=%s\n' \
-  "$boot_id" "$((now-up))" "$iface" "$tx" "${1:-0}" "${2:-0}"
+wg_rx=${1:-0}
+wg_tx=${2:-0}
+hy2_rx=0
+hy2_tx=0
+stats_secret=$(sudo -n cat /etc/hysteria/stats-secret 2>/dev/null)
+if [ -n "$stats_secret" ]; then
+  stats=$(curl -fsS -m 3 -H "Authorization: $stats_secret" http://127.0.0.1:9999/traffic 2>/dev/null || true)
+  if [ -n "$stats" ]; then
+    hy2=$(printf '%s' "$stats" | python3 -c 'import sys,json; d=json.load(sys.stdin); print(sum(int(v.get("rx",0)) for v in d.values()), sum(int(v.get("tx",0)) for v in d.values()))' 2>/dev/null || true)
+    set -- $hy2
+    hy2_rx=${1:-0}
+    hy2_tx=${2:-0}
+  fi
+fi
+printf 'BOOT_ID=%s\nBOOT_EPOCH=%s\nIFACE=%s\nNIC_RX=%s\nNIC_TX=%s\nWG_RX=%s\nWG_TX=%s\nHY2_RX=%s\nHY2_TX=%s\n' \
+  "$boot_id" "$((now-up))" "$iface" "$rx" "$tx" "$wg_rx" "$wg_tx" "$hy2_rx" "$hy2_tx"
 '''
     cmd = [
         "ssh", "-i", str(SSH_KEY),
@@ -142,9 +158,12 @@ printf 'BOOT_ID=%s\nBOOT_EPOCH=%s\nIFACE=%s\nNIC_TX=%s\nWG_RX=%s\nWG_TX=%s\n' \
         "boot_id": values.get("BOOT_ID", ""),
         "boot_epoch": int(values.get("BOOT_EPOCH") or 0),
         "iface": values.get("IFACE") or "unknown",
+        "nic_rx": int(values.get("NIC_RX") or 0),
         "nic_tx": int(values.get("NIC_TX") or 0),
         "wg_rx": int(values.get("WG_RX") or 0),
         "wg_tx": int(values.get("WG_TX") or 0),
+        "hy2_rx": int(values.get("HY2_RX") or 0),
+        "hy2_tx": int(values.get("HY2_TX") or 0),
     }
 
 

@@ -13,3 +13,7 @@ masquerade:
   proxy:
     url: https://www.bing.com/
     rewriteHost: true
+
+trafficStats:
+  listen: 127.0.0.1:9999
+  secret: ${HY2_STATS_SECRET}

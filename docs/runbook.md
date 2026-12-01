@@ -42,3 +42,7 @@ Copy `scripts/vpn_usage_monitor.py` and `scripts/vpn_usage_window.py` to the tar
 ```bash
 ./vpn_usage_monitor.py --set-credit <actual-usd-balance>
 ```
+
+## Real-time traffic monitoring
+
+Enable Hysteria2 `trafficStats` bound to `127.0.0.1:9999` only. The GTK window samples Hysteria2 plus WireGuard counters over SSH about every four seconds while open, and displays real upload/download rate, RTT, and ICMP packet loss. Hysteria2 statistics use client-oriented rx/tx direction; validate direction with a real download before relying on labels.
