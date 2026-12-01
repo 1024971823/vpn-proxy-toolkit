@@ -46,3 +46,9 @@ Copy `scripts/vpn_usage_monitor.py` and `scripts/vpn_usage_window.py` to the tar
 ## Real-time traffic monitoring
 
 Enable Hysteria2 `trafficStats` bound to `127.0.0.1:9999` only. The GTK window samples Hysteria2 plus WireGuard counters over SSH about every four seconds while open, and displays real upload/download rate, RTT, and ICMP packet loss. Hysteria2 statistics use client-oriented rx/tx direction; validate direction with a real download before relying on labels.
+
+## TUN global mode
+
+TUN mode captures applications even when they do not support HTTP/SOCKS proxy settings, while preserving rule-based direct/proxy routing. Use `scripts/enable-tun-mode.sh`; it renders the config, grants mihomo `cap_net_admin`, `cap_net_bind_service`, and `cap_net_raw` through polkit, then restarts the user service. Use `scripts/disable-tun-mode.sh` or `scripts/use-proxy-mode.sh` to return to port-only mode.
+
+The generated TUN config excludes the VPS endpoint and private LAN ranges from tunnel routing. This prevents proxy self-looping and preserves LAN access. DNS uses fake-ip so foreign domains are not incorrectly sent direct because of poisoned local DNS answers.
